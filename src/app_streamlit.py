@@ -28,15 +28,7 @@ DATA_PATH = BASE / "data" / "loan_data.csv"
 
 st.set_page_config(page_title="Loan Sanction Amount Predictor", layout="centered")
 st.title("🏦 Loan Sanction Amount Predictor")
-st.markdown("Enter applicant details below. If needed, the app will train the model automatically (first run only).")
-
-st.sidebar.header("Environment")
-st.sidebar.write({
-    "project_root": str(BASE),
-    "model_path": str(MODEL_PATH),
-    "data_path": str(DATA_PATH),
-    "python": sys.executable
-})
+st.markdown("Enter applicant details to estimate a possible loan sanction amount. If needed, the app will train the model automatically (first run only).")
 
 def run_training_and_capture():
     """Run the training script as a subprocess and return (returncode, stdout, stderr)."""
@@ -115,8 +107,8 @@ st.subheader("Predict a loan sanction amount")
 
 with st.form("predict_form"):
     credit_score = st.number_input("Credit Score", min_value=300, max_value=850, value=650)
-    property_price = st.number_input("Property Price (INR)", min_value=0, value=5_000_000, step=10_000)
-    loan_requested = st.number_input("Loan Amount Requested (INR)", min_value=0, value=2_000_000, step=10_000)
+    property_price = st.number_input("Property Price (INR)", min_value=1, value=5_000_000, step=10_000)
+    loan_requested = st.number_input("Loan Amount Requested (INR)", min_value=1, value=2_000_000, step=10_000)
     num_defaults = st.number_input("Number of Defaults", min_value=0, value=0)
     income = st.number_input("Applicant Annual Income (INR)", min_value=0, value=600_000, step=10_000)
     property_location = st.selectbox("Property Location", ["Urban", "Semi-Urban", "Rural"])
