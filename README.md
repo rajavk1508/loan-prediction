@@ -1,61 +1,77 @@
-# Loan Amount Prediction App
+# Loan Prediction Studio
 
-A small machine-learning project that estimates a loan sanction amount using regression models and a Streamlit interface.
+A learning-focused machine-learning application with two independent tasks:
 
-> **Important:** This project currently predicts a numeric sanction amount. It does not classify an application as approved or rejected. The included sample-data generator creates synthetic data for learning and software testing only; model scores on that data are not evidence of real-world lending accuracy.
+1. **Loan approval classification** — predicts the `Loan_Status` label (Approved / Rejected).
+2. **Loan sanction amount regression** — estimates the numeric `Loan_Sanction_Amount`.
+
+The Streamlit app brings both estimates together. These are separate models because classification and regression answer different questions.
+
+> **Important:** The bundled generator creates synthetic, rule-based examples for software demonstrations only. Scores from this data are not evidence of real-world lending accuracy, fairness, or approval probability. Never use this demo to make credit decisions.
 
 ## Requirements
 
-- Python 3.10 or newer
-- Dependencies in `requirements.txt`
+- Python 3.10+
+- Packages listed in `requirements.txt`
 
 ## Run locally
 
-1. Clone the repository.
-2. Install dependencies:
+```bash
+pip install -r requirements.txt
+python data/generate_sample_data.py
+python src/train_approval.py
+python src/train.py
+streamlit run src/app_streamlit.py
+```
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+The Streamlit app can also train a missing model automatically. Running the scripts explicitly first is recommended so you can inspect training metrics.
 
-3. Generate sample data (optional, for a demo only):
+## Data schema
 
-   ```bash
-   python data/generate_sample_data.py
-   ```
+The sample generator writes `data/loan_data.csv`.
 
-   For meaningful evaluation, replace `data/loan_data.csv` with an authorized, representative dataset using the same column names and target definition.
+| Column | Purpose |
+|---|---|
+| `Credit_Score` | Numeric applicant credit score |
+| `Property_Price` | Numeric property value |
+| `Loan_Amount_Requested` | Requested amount |
+| `Number_of_Defaults` | Historical default count |
+| `Income` | Applicant annual income |
+| `Property_Location` | Categorical property location (regression) |
+| `Applicant_Location` | Categorical applicant location (regression) |
+| `Loan_Status` | Approval target: Approved / Rejected (classification) |
+| `Loan_Sanction_Amount` | Numeric regression target |
 
-4. Train and evaluate:
+For the classification pipeline, the feature set deliberately excludes location columns so that geography is not used as a direct credit-decision proxy. This does not by itself establish fairness.
 
-   ```bash
-   python src/train.py
-   ```
+To use your own data, replace the local CSV with an authorized, representative dataset that includes both target columns and the required input columns. The classification trainer accepts `Approved` / `Rejected` and common Y/N or yes/no labels.
 
-5. Start the app:
+## Model training and evaluation
 
-   ```bash
-   streamlit run src/app_streamlit.py
-   ```
+### Approval classification
 
-## Training and evaluation
+Run `python src/train_approval.py`.
 
-The training script:
-- Validates required columns and target values.
-- Splits data into training and holdout test sets.
-- Fits preprocessing inside each model pipeline to avoid preprocessing leakage.
-- Compares Linear Regression, Decision Tree, and Random Forest using shuffled cross-validation.
-- Selects the model by mean cross-validated MAE and reports holdout MAE, RMSE, and R².
-- Saves the fitted pipeline to `models/best_pipeline.joblib` and metrics to `models/training_metrics.json`.
+- Compares Logistic Regression and Random Forest.
+- Uses a stratified train/test split and stratified cross-validation.
+- Selects by mean cross-validated ROC-AUC.
+- Reports holdout ROC-AUC, accuracy, precision, recall, F1, confusion matrix, and classification report.
+- Saves `models/approval_pipeline.joblib` and `models/approval_metrics.json`.
 
-Generated model artifacts and the local CSV are ignored by Git.
+### Sanction amount regression
 
-## Dataset schema
+Run `python src/train.py`.
 
-Features: `Credit_Score`, `Property_Price`, `Loan_Amount_Requested`, `Number_of_Defaults`, `Income`, `Property_Location`, and `Applicant_Location`.
+- Compares Linear Regression, Decision Tree, and Random Forest.
+- Fits imputation, scaling, and categorical encoding within each pipeline.
+- Selects by mean cross-validated MAE.
+- Reports holdout MAE, RMSE, and R².
+- Saves `models/best_pipeline.joblib` and `models/training_metrics.json`.
 
-Target: `Loan_Sanction_Amount`.
+Generated CSV data and model artifacts are excluded from Git by `.gitignore`.
 
-## Responsible use
+## Responsible use and next steps
 
-Do not use this demo to make actual credit, eligibility, or lending decisions. A production lending system requires representative and lawfully obtained data, rigorous out-of-time and subgroup validation, fairness and compliance review, explainability, monitoring, security controls, and human oversight. Predictions are estimates, not lender commitments.
+A real lending application needs lawfully obtained, representative and sufficiently large data; leakage and out-of-time validation; subgroup performance and fairness testing; calibrated and explainable outputs; security and privacy controls; monitoring for drift; human review; and a documented appeal process. Approval scores must not be presented as calibrated probabilities unless calibration has been evaluated on representative held-out data.
+
+This repository is an educational prototype, not a credit underwriting product.
