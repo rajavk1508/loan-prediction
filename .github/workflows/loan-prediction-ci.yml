@@ -1,0 +1,35 @@
+name: Loan prediction CI
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Generate demo dataset
+        run: python data/generate_sample_data.py
+      - name: Train approval classifier
+        run: python src/train_approval.py
+      - name: Train sanction amount regressor
+        run: python src/train.py
+      - name: Verify model artifacts
+        run: |
+          test -s models/approval_pipeline.joblib
+          test -s models/best_pipeline.joblib
+          test -s models/approval_metrics.json
+          test -s models/training_metrics.json

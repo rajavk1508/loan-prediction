@@ -1,146 +1,150 @@
-# src/app_streamlit.py
-"""
-Streamlit app for Loan Sanction Amount Predictor.
+"""Streamlit interface for loan approval classification and amount regression."""
+from __future__ import annotations
 
-Behavior:
-- If models/best_pipeline.joblib is missing or can't be loaded, this app will:
-  1) run src/train.py as a subprocess,
-  2) show training stdout/stderr in the UI,
-  3) attempt to load the saved model again.
-- Shows full error tracebacks inside Streamlit for easy debugging.
-"""
-
-import streamlit as st
-import pandas as pd
-import joblib
-import os
-import sys
 import subprocess
-import traceback
+import sys
 from pathlib import Path
-from time import sleep
 
-# Paths
-BASE = Path(__file__).resolve().parents[1]  # project root
-MODEL_PATH = BASE / "models" / "best_pipeline.joblib"
-TRAIN_SCRIPT = BASE / "src" / "train.py"
-DATA_PATH = BASE / "data" / "loan_data.csv"
+import joblib
+import pandas as pd
+import streamlit as st
 
-st.set_page_config(page_title="Loan Sanction Amount Predictor", layout="centered")
-st.title("🏦 Loan Sanction Amount Predictor")
-st.markdown("Enter applicant details below. If needed, the app will train the model automatically (first run only).")
+BASE = Path(__file__).resolve().parents[1]
+MODEL_DIR = BASE / "models"
+APPROVAL_MODEL = MODEL_DIR / "approval_pipeline.joblib"
+AMOUNT_MODEL = MODEL_DIR / "best_pipeline.joblib"
+APPROVAL_TRAINER = BASE / "src" / "train_approval.py"
+AMOUNT_TRAINER = BASE / "src" / "train.py"
 
-st.sidebar.header("Environment")
-st.sidebar.write({
-    "project_root": str(BASE),
-    "model_path": str(MODEL_PATH),
-    "data_path": str(DATA_PATH),
-    "python": sys.executable
-})
+st.set_page_config(page_title="Loan Prediction Studio", page_icon="🏦", layout="wide")
+st.title("🏦 Loan Prediction Studio")
+st.write(
+    "Explore two separate machine-learning estimates: an approval classification "
+    "and a possible sanction amount."
+)
+st.warning(
+    "Educational demo only. Outputs are not credit decisions, lender offers, or "
+    "reliable estimates of actual approval odds. The included data and approval "
+    "labels are synthetic. Do not use this app for real lending decisions."
+)
 
-def run_training_and_capture():
-    """Run the training script as a subprocess and return (returncode, stdout, stderr)."""
-    if not TRAIN_SCRIPT.exists():
-        return (1, "", f"Training script not found at: {TRAIN_SCRIPT}")
-    # Use same python executable to run training
-    cmd = [sys.executable, str(TRAIN_SCRIPT)]
+
+def ensure_model(path: Path, script: Path, label: str):
+    """Load a model or train it once when its artifact is absent."""
+    if not path.exists():
+        with st.spinner(f"Training {label} model..."):
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                cwd=BASE,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        if result.returncode != 0:
+            st.error(f"{label} training failed.")
+            st.code(result.stderr or result.stdout)
+            st.stop()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        return (proc.returncode, proc.stdout, proc.stderr)
+        return joblib.load(path)
     except Exception as exc:
-        return (1, "", f"Exception when launching training subprocess: {exc}\n{traceback.format_exc()}")
+        st.error(f"Could not load {label} model: {exc}")
+        st.stop()
 
-@st.cache_resource(show_spinner=False)
-def load_model_cached():
-    """Load model without retraining. Use caching only for successful loads."""
-    return joblib.load(str(MODEL_PATH))
 
-def try_load_model():
-    """Try to load model; returns (model, None) on success or (None, error_message) on failure."""
-    if not MODEL_PATH.exists():
-        return None, f"Model file not found at {MODEL_PATH}"
-    try:
-        model = joblib.load(str(MODEL_PATH))
-        return model, None
-    except Exception as e:
-        return None, f"Error loading model: {e}\n\nTraceback:\n{traceback.format_exc()}"
+with st.sidebar:
+    st.header("Applicant details")
+    credit_score = st.slider("Credit score", 300, 850, 650)
+    income = st.number_input("Annual income (INR)", min_value=0, value=600_000, step=10_000)
+    property_price = st.number_input(
+        "Property price (INR)", min_value=1, value=5_000_000, step=50_000
+    )
+    loan_requested = st.number_input(
+        "Loan amount requested (INR)", min_value=1, value=2_000_000, step=50_000
+    )
+    num_defaults = st.number_input("Previous defaults", min_value=0, value=0, step=1)
+    property_location = st.selectbox(
+        "Property location", ["Urban", "Semi-Urban", "Rural"]
+    )
+    applicant_location = st.selectbox(
+        "Applicant location", ["CityA", "CityB", "CityC", "CityD"]
+    )
+    run_prediction = st.button("Run both predictions", type="primary", use_container_width=True)
 
-# 1) Try to load model
-model, err = try_load_model()
+input_row = pd.DataFrame([{
+    "Credit_Score": int(credit_score),
+    "Property_Price": int(property_price),
+    "Loan_Amount_Requested": int(loan_requested),
+    "Number_of_Defaults": int(num_defaults),
+    "Income": int(income),
+    "Property_Location": property_location,
+    "Applicant_Location": applicant_location,
+}])
 
-if model is None:
-    st.warning("Model not available or failed to load. Training will be started now (this may take a while).")
-    with st.expander("Why training?", expanded=True):
-        st.write(
-            "The app couldn't find or load `models/best_pipeline.joblib`. "
-            "We will run `src/train.py` to create the model. Training prints logs here; please wait until it finishes."
+approval_tab, amount_tab, about_tab = st.tabs(
+    ["Approval prediction", "Sanction amount", "About & limitations"]
+)
+
+if run_prediction:
+    approval_model = ensure_model(APPROVAL_MODEL, APPROVAL_TRAINER, "approval")
+    amount_model = ensure_model(AMOUNT_MODEL, AMOUNT_TRAINER, "amount")
+    approval_input = input_row.drop(
+        columns=["Property_Location", "Applicant_Location"]
+    )
+    predicted_class = int(approval_model.predict(approval_input)[0])
+    classes = list(approval_model.named_steps["classifier"].classes_)
+    positive_index = classes.index(1)
+    model_score = float(approval_model.predict_proba(approval_input)[0][positive_index])
+    amount_prediction = max(0.0, float(amount_model.predict(input_row)[0]))
+
+    with approval_tab:
+        st.subheader("Approval classification")
+        st.metric("Model-estimated approval score", f"{model_score:.1%}")
+        if predicted_class == 1:
+            st.success("The model classifies this example as: Approved")
+        else:
+            st.error("The model classifies this example as: Rejected")
+        st.caption(
+            "This score is an uncalibrated model output from synthetic training data, "
+            "not a real-world probability or a lender decision."
         )
 
-    with st.spinner("Running training (src/train.py)..."):
-        retcode, out, errout = run_training_and_capture()
+    with amount_tab:
+        st.subheader("Estimated sanction amount")
+        st.metric("Predicted amount", f"₹{amount_prediction:,.0f}")
+        st.caption(
+            "Regression estimate only. Actual sanctioned amounts depend on lender "
+            "underwriting, verified documents, policy, and applicable law."
+        )
 
-    st.subheader("Training logs (stdout)")
-    if out:
-        st.code(out)
-    else:
-        st.write("_(no stdout)_")
-
-    st.subheader("Training logs (stderr)")
-    if errout:
-        st.code(errout)
-    else:
-        st.write("_(no stderr)_")
-
-    if retcode != 0:
-        st.error(f"Training process exited with code {retcode}. See logs above for details.")
-        st.stop()
-    else:
-        st.success("Training process finished. Attempting to load the saved model...")
-        # small pause to ensure file system consistency
-        sleep(0.5)
-        model, err = try_load_model()
-        if model is None:
-            st.error("Model still could not be loaded after training. Full error:")
-            st.code(err)
-            st.stop()
-        else:
-            st.success("Model loaded successfully after training.")
-
+    with about_tab:
+        st.write("Both outputs were generated from the same applicant inputs.")
+        st.json({
+            "classification": "Approved" if predicted_class == 1 else "Rejected",
+            "model_score": round(model_score, 4),
+            "estimated_sanction_amount_inr": round(amount_prediction, 2),
+        })
 else:
-    st.success("Model loaded successfully.")
+    with approval_tab:
+        st.info("Enter applicant details in the sidebar and select **Run both predictions**.")
+    with amount_tab:
+        st.info("The sanction amount estimate will appear here after prediction.")
+    with about_tab:
+        st.markdown(
+            """
+            **Two separate tasks**
+            - Classification: predicts the synthetic `Loan_Status` label.
+            - Regression: estimates `Loan_Sanction_Amount`.
 
-# At this point, `model` should be a loaded pipeline.
-st.markdown("---")
-st.subheader("Predict a loan sanction amount")
+            **Training data**
+            The demo generator creates illustrative, rule-based synthetic records.
+            Replace these with an authorized, representative dataset before conducting
+            meaningful research. Never infer lending fairness or real-world performance
+            from synthetic scores.
 
-with st.form("predict_form"):
-    credit_score = st.number_input("Credit Score", min_value=300, max_value=850, value=650)
-    property_price = st.number_input("Property Price (INR)", min_value=0, value=5_000_000, step=10_000)
-    loan_requested = st.number_input("Loan Amount Requested (INR)", min_value=0, value=2_000_000, step=10_000)
-    num_defaults = st.number_input("Number of Defaults", min_value=0, value=0)
-    income = st.number_input("Applicant Annual Income (INR)", min_value=0, value=600_000, step=10_000)
-    property_location = st.selectbox("Property Location", ["Urban", "Semi-Urban", "Rural"])
-    applicant_location = st.selectbox("Applicant Location", ["CityA", "CityB", "CityC", "CityD"])
-    submitted = st.form_submit_button("Predict")
-
-if submitted:
-    try:
-        X_new = pd.DataFrame([{
-            'Credit_Score': int(credit_score),
-            'Property_Price': int(property_price),
-            'Loan_Amount_Requested': int(loan_requested),
-            'Number_of_Defaults': int(num_defaults),
-            'Income': int(income),
-            'Property_Location': property_location,
-            'Applicant_Location': applicant_location
-        }])
-        # debug: show the row passed to model
-        st.write("Input data:")
-        st.dataframe(X_new)
-
-        pred = model.predict(X_new)[0]
-        st.success(f"💰 Predicted Loan Sanction Amount: ₹{int(pred):,}")
-    except Exception as e:
-        st.error("Error during prediction. Full traceback follows:")
-        st.code(traceback.format_exc())
-
+            **Responsible use**
+            Credit decisions can have serious consequences. A real deployment requires
+            legal and compliance review, representative and consented data, subgroup
+            performance and fairness testing, explainability, security, monitoring,
+            human review, and an appeal process.
+            """
+        )
